@@ -22,7 +22,6 @@ public record CreateAppointmentRequest(
     @Size(max = 150)
     String customerName,
 
-    @NotBlank
     @Size(max = 30)
     String customerPhone,
 
