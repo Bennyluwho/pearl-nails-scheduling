@@ -72,7 +72,12 @@ public class AppointmentAvailabilityService {
         OffsetDateTime reservedUntil
     ) {}
 
-    @Transactional(readOnly = true)
+    // Unavailable candidates must not mark a slot search's shared transaction
+    // rollback-only; this validator only reads data.
+    @Transactional(
+        readOnly = true,
+        noRollbackFor = InvalidOperationException.class
+    )
     public AvailableSlot validateAvailability(
         Long employeeId,
         Long serviceId,

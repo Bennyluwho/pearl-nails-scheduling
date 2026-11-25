@@ -34,6 +34,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
+
 @SpringBootTest
 @AutoConfigureMockMvc
 @Testcontainers
@@ -328,6 +331,124 @@ class AppointmentIntegrationTest {
         );
     }
 
+    // TEST 13: List valid start times for a Monday shift.
+
+    @Test
+    void shouldReturnAvailableBookingSlots() throws Exception {
+        TestSetup setup = createSetup(true);
+
+        availability(setup, date())
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[*].startTime", hasItem("09:00")))
+            .andExpect(jsonPath("$[*].startTime", hasItem("16:15")))
+            .andExpect(jsonPath("$[*].startTime",
+                not(hasItem("16:30"))));
+    }
+
+    // TEST 14: Exclude times overlapping existing appointments.
+
+    @Test
+    void shouldExcludeBookedSlots() throws Exception {
+        TestSetup setup = createSetup(true);
+
+        book(setup, date(), "10:00", "7145551000", null)
+            .andExpect(status().isCreated());
+
+        availability(setup, date())
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[*].startTime",
+                not(hasItem("09:30"))))
+            .andExpect(jsonPath("$[*].startTime",
+                not(hasItem("10:00"))))
+            .andExpect(jsonPath("$[*].startTime",
+                not(hasItem("10:30"))))
+            .andExpect(jsonPath("$[*].startTime",
+                hasItem("10:45")));
+    }
+
+    // TEST 15: Exclude times overlapping employee time off.
+
+    @Test
+    void shouldExcludeTimeOffSlots() throws Exception {
+        TestSetup setup = createSetup(true);
+
+        mockMvc.perform(
+            post("/api/employees/{id}/time-off", setup.employeeId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                    "timeOffDate": "%s",
+                    "fullDay": false,
+                    "startTime": "11:00",
+                    "endTime": "12:00"
+                    }
+                    """.formatted(date()))
+        )
+            .andExpect(status().isCreated());
+
+        availability(setup, date())
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[*].startTime",
+                not(hasItem("10:30"))))
+            .andExpect(jsonPath("$[*].startTime",
+                not(hasItem("11:00"))))
+            .andExpect(jsonPath("$[*].startTime",
+                hasItem("12:00")));
+    }
+
+    // TEST 16: Return no slots when the salon is closed.
+
+    @Test
+    void shouldReturnNoSlotsOnClosedDay() throws Exception {
+        TestSetup setup = createSetup(true);
+
+        LocalDate sunday = date().plusDays(6);
+
+        availability(setup, sunday)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$").isEmpty());
+    }
+
+    // TEST 17: Reject an employee not found.
+
+    @Test
+    void shouldRejectMissingEmployeeForAvailability()
+        throws Exception {
+
+        TestSetup setup = createSetup(true);
+
+        mockMvc.perform(
+            get("/api/availability")
+                .param("employeeId", "999999")
+                .param("serviceId", setup.serviceId().toString())
+                .param("date", date().toString())
+        )
+            .andExpect(status().isNotFound());
+    }
+
+    // TEST 18: Reject an employee unassigned to the service.
+
+    @Test
+    void shouldRejectUnassignedAvailability() throws Exception {
+        TestSetup setup = createSetup(false);
+
+        availability(setup, date())
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message")
+                .value("Employee is not assigned to this service"));
+    }
+
+    // TEST 19: Past dates should have no slots.
+
+    @Test
+    void shouldReturnNoSlotsForPastDate() throws Exception {
+        TestSetup setup = createSetup(true);
+
+        availability(setup, date().minusYears(1))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$").isEmpty());
+    }
+
     // TEST HELPERS
 
     private LocalDate date() {
@@ -335,6 +456,18 @@ class AppointmentIntegrationTest {
         return LocalDate.now(SALON_ZONE)
             .with(TemporalAdjusters.next(DayOfWeek.MONDAY))
             .plusWeeks(2);
+    }
+    
+    private ResultActions availability(
+        TestSetup setup,
+        LocalDate selectedDate
+    ) throws Exception {
+        return mockMvc.perform(
+            get("/api/availability")
+                .param("employeeId", setup.employeeId().toString())
+                .param("serviceId", setup.serviceId().toString())
+                .param("date", selectedDate.toString())
+        );
     }
 
     private TestSetup createSetup(boolean assignService)
