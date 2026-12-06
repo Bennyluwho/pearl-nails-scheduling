@@ -449,6 +449,200 @@ class AppointmentIntegrationTest {
             .andExpect(jsonPath("$").isEmpty());
     }
 
+
+// TEST 20: Retrieve a booked appointment by ID.
+
+@Test
+void shouldGetAppointmentById() throws Exception {
+    TestSetup setup = createSetup(true);
+
+    MvcResult created = book(
+        setup, date(), "10:00", "7145551000", null
+    )
+        .andExpect(status().isCreated())
+        .andReturn();
+
+    Long appointmentId = id(created);
+
+    mockMvc.perform(
+        get("/api/appointments/{id}", appointmentId)
+    )
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.id").value(appointmentId))
+        .andExpect(jsonPath("$.customerName")
+            .value("Appointment Test"))
+        .andExpect(jsonPath("$.status").value("CONFIRMED"));
+}
+
+// TEST 21: Only list appointments starting on the selected date.
+
+@Test
+void shouldListAppointmentsByDate() throws Exception {
+    TestSetup setup = createSetup(true);
+
+    MvcResult first = book(
+        setup, date(), "10:00", "7145551000", null
+    )
+        .andExpect(status().isCreated())
+        .andReturn();
+
+    // The same employee has a Monday shift next week.
+    book(
+        setup, date().plusWeeks(1), "10:00",
+        "7145551001", null
+    )
+        .andExpect(status().isCreated());
+
+    mockMvc.perform(
+        get("/api/appointments")
+            .param("date", date().toString())
+    )
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(1))
+        .andExpect(jsonPath("$[0].id").value(id(first)));
+}
+
+// TEST 22: Missing appointment returns 404.
+
+@Test
+void shouldReturn404ForMissingAppointment() throws Exception {
+    mockMvc.perform(
+        get("/api/appointments/999999")
+    )
+        .andExpect(status().isNotFound());
+}
+
+// TEST 23: Cancellation releases the reserved slot.
+
+@Test
+void shouldCancelAndReleaseSlot() throws Exception {
+    TestSetup setup = createSetup(true);
+
+    MvcResult created = book(
+        setup, date(), "10:00", "7145551000", null
+    )
+        .andExpect(status().isCreated())
+        .andReturn();
+
+    Long appointmentId = id(created);
+
+    // The slot is occupied before cancellation.
+    availability(setup, date())
+        .andExpect(status().isOk())
+        .andExpect(jsonPath(
+            "$[*].startTime",
+            not(hasItem("10:00"))
+        ));
+
+    mockMvc.perform(
+        patch("/api/appointments/{id}/status", appointmentId)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"status": "CANCELLED"}
+                """)
+    )
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("CANCELLED"));
+
+    // Cancelling releases the original start time.
+    availability(setup, date())
+        .andExpect(status().isOk())
+        .andExpect(jsonPath(
+            "$[*].startTime",
+            hasItem("10:00")
+        ));
+
+    // Another customer may now book that time.
+    book(setup, date(), "10:00", "7145551001", null)
+        .andExpect(status().isCreated());
+}
+
+// TEST 24: Cancelled appointments cannot be reopened.
+
+@Test
+void shouldNotReopenCancelledAppointment() throws Exception {
+    TestSetup setup = createSetup(true);
+
+    Long appointmentId = id(
+        book(setup, date(), "10:00", "7145551000", null)
+            .andExpect(status().isCreated())
+            .andReturn()
+    );
+
+    updateStatus(appointmentId, "CANCELLED")
+        .andExpect(status().isOk());
+
+    updateStatus(appointmentId, "CONFIRMED")
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.message")
+            .value("Cannot change a finalized appointment"));
+}
+
+// TEST 25: Mark an appointment as completed.
+
+@Test
+void shouldMarkAppointmentCompleted() throws Exception {
+    TestSetup setup = createSetup(true);
+
+    Long appointmentId = id(
+        book(setup, date(), "10:00", "7145551000", null)
+            .andExpect(status().isCreated())
+            .andReturn()
+    );
+
+    updateStatus(appointmentId, "COMPLETED")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("COMPLETED"));
+
+    // Completed appointments cannot be cancelled afterward.
+    updateStatus(appointmentId, "CANCELLED")
+        .andExpect(status().isBadRequest());
+}
+
+// TEST 26: Reject missing status.
+
+@Test
+void shouldRejectMissingAppointmentStatus() throws Exception {
+    TestSetup setup = createSetup(true);
+
+    Long appointmentId = id(
+        book(setup, date(), "10:00", "7145551000", null)
+            .andExpect(status().isCreated())
+            .andReturn()
+    );
+
+    mockMvc.perform(
+        patch("/api/appointments/{id}/status", appointmentId)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("""
+                {"status": null}
+                """)
+    )
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.validationErrors.status").exists());
+}
+
+// TEST 27: No-show is a supported terminal status.
+
+@Test
+void shouldMarkNoShow() throws Exception {
+    TestSetup setup = createSetup(true);
+
+    Long appointmentId = id(
+        book(setup, date(), "10:00", "7145551000", null)
+            .andExpect(status().isCreated())
+            .andReturn()
+    );
+
+    updateStatus(appointmentId, "NO_SHOW")
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.status").value("NO_SHOW"));
+
+    updateStatus(appointmentId, "CONFIRMED")
+        .andExpect(status().isBadRequest());
+}
+
+
     // TEST HELPERS
 
     private LocalDate date() {
@@ -467,6 +661,19 @@ class AppointmentIntegrationTest {
                 .param("employeeId", setup.employeeId().toString())
                 .param("serviceId", setup.serviceId().toString())
                 .param("date", selectedDate.toString())
+        );
+    }
+
+    private ResultActions updateStatus(
+        Long appointmentId,
+        String nextStatus
+    ) throws Exception {
+        return mockMvc.perform(
+            patch("/api/appointments/{id}/status", appointmentId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"status": "%s"}
+                    """.formatted(nextStatus))
         );
     }
 
