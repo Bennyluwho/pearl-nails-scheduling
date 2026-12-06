@@ -18,16 +18,31 @@ export interface CreateAppointmentRequest {
     startTime: string;
 }
 
+export type AppointmentStatus = 
+    | "CONFIRMED"
+    | "COMPLETED"
+    | "CANCELLED"
+    | "NO_SHOW";
+
 export interface AppointmentResponse {
     id: number;
     employeeId: number;
     serviceId: number;
+
     customerName: string;
+    customerPhone: string | null;
+    customerEmail: string | null;
+
     startsAt: string;
     endsAt: string;
+    reservedUntil: string;
+
     serviceName: string;
     priceAtBooking: number;
-    status: string;
+    durationMinutes: number;
+    bufferMinutes: number;
+
+    status: AppointmentStatus;
 }
 
 export class BookingApiError extends Error {
@@ -95,6 +110,69 @@ export async function createAppointment(
         return throwApiError(
             response,
             "Failed to book appointment",
+        );
+    }
+
+    return response.json();
+}
+
+export async function getAppointmentsByDate(
+    date: string,
+): Promise<AppointmentResponse[]> {
+    const params = new URLSearchParams({ date });
+
+    const response = await fetch(
+        `${API_BASE_URL}/appointments?${params}`,
+        { cache: "no-store" },
+    );
+
+    if (!response.ok) {
+        return throwApiError(
+            response,
+            "Failed to load appointments",
+        );
+    }
+
+    return response.json();
+}
+
+export async function getAppointmentById(
+    id: number,
+): Promise<AppointmentResponse> {
+    const response = await fetch(
+        `${API_BASE_URL}/appointments/${id}`,
+        { cache: "no-store" },
+    );
+
+    if (!response.ok) {
+        return throwApiError(
+            response,
+            "Failed to load appointment",
+        );
+    }
+
+    return response.json();
+}
+
+export async function updateAppointmentStatus(
+    id: number,
+    status: AppointmentStatus,
+): Promise<AppointmentResponse> {
+    const response = await fetch(
+        `${API_BASE_URL}/appointments/${id}/status`,
+        {
+            method: "PATCH",
+            headers: {
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ status }),
+        },
+    );
+
+    if (!response.ok) {
+        return throwApiError(
+            response,
+            "Failed to update appointment status",
         );
     }
 

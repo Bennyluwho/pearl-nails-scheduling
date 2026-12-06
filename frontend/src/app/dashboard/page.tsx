@@ -1,10 +1,29 @@
-export default function DashboardPage() {
+
+import AppointmentDashboard from "@/components/dashboard/AppointmentDashboard";
+import { getEmployees } from "@/lib/api/employees";
+
+export default async function DashboardPage() {
+  const employees = await getEmployees();
+
   return (
-    <main className="p-8">
-      <h1 className="text-3xl font-semibold">Dashboard</h1>
-      <p className="mt-2 text-neutral-600">
-        Today&apos;s salon activity will appear here.
-      </p>
+    <main className="min-h-screen bg-neutral-50 p-8 text-neutral-900">
+      <div className="mx-auto max-w-6xl">
+        <header className="mb-10">
+          <p className="text-sm font-medium uppercase tracking-widest text-neutral-500">
+            Pearl Nails
+          </p>
+
+          <h1 className="mt-2 text-4xl font-semibold tracking-tight">
+            Appointment Dashboard
+          </h1>
+
+          <p className="mt-3 text-neutral-600">
+            View daily bookings and manage appointment statuses.
+          </p>
+        </header>
+
+        <AppointmentDashboard employees={employees} />
+      </div>
     </main>
   );
 }
