@@ -117,16 +117,14 @@ public class AppointmentSlotService {
         }
 
         int duration = salonService.getDurationMinutes();
-        int buffer = salonService.getBufferMinutes();
 
-        if (duration <= 0 || buffer < 0) {
+        if (duration <= 0) {
             throw new InvalidOperationException(
-                "Service duration or buffer is invalid"
+                "Service duration is invalid"
             );
         }
 
-        long reservationSeconds =
-            ((long) duration + buffer) * 60;
+        long reservationSeconds = (long) duration * 60;
 
         int dayOfWeek = date.getDayOfWeek().getValue();
 

@@ -36,7 +36,6 @@ export default function CreateServiceForm({
         name,
         price: Number(price),
         durationMinutes: Number(durationMinutes),
-        bufferMinutes: 0,
         displayOrder: 0,
       });
 

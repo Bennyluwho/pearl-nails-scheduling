@@ -71,10 +71,12 @@ public class ServiceCatalogService {
             );
         }
 
-        int bufferMinutes =
-            request.bufferMinutes() != null
-                ? request.bufferMinutes()
-                : 0;
+        if (request.bufferMinutes() != null
+            && request.bufferMinutes() != 0) {
+            throw new InvalidOperationException(
+                "Buffer minutes are no longer supported"
+            );
+        }
 
         int displayOrder =
             request.displayOrder() != null
@@ -87,7 +89,7 @@ public class ServiceCatalogService {
             request.description(),
             request.price(),
             request.durationMinutes(),
-            bufferMinutes,
+            0,
             displayOrder
         );
 
@@ -156,9 +158,10 @@ public class ServiceCatalogService {
             );
         }
 
-        if (request.bufferMinutes() != null) {
-            service.setBufferMinutes(
-                request.bufferMinutes()
+        if (request.bufferMinutes() != null
+            && request.bufferMinutes() != 0) {
+            throw new InvalidOperationException(
+                "Buffer minutes are no longer supported"
             );
         }
 

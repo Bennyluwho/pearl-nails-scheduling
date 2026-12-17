@@ -64,7 +64,6 @@ class ServiceCatalogIntegrationTest {
                           "description": "Created by integration test",
                           "price": 45.00,
                           "durationMinutes": 45,
-                          "bufferMinutes": 5,
                           "displayOrder": 100
                         }
                         """)
@@ -72,6 +71,7 @@ class ServiceCatalogIntegrationTest {
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.name").value("Create Test Service"))
             .andExpect(jsonPath("$.price").value(45.00))
+            .andExpect(jsonPath("$.bufferMinutes").value(0))
             .andExpect(jsonPath("$.active").value(true));
     }
 
@@ -141,6 +141,7 @@ class ServiceCatalogIntegrationTest {
             )
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.price").value(99.00))
+            .andExpect(jsonPath("$.bufferMinutes").value(0))
             .andExpect(jsonPath("$.durationMinutes").value(75));
     }
 
@@ -156,6 +157,50 @@ class ServiceCatalogIntegrationTest {
             .andExpect(jsonPath("$.active").value(false));
     }
 
+
+    @Test
+    void shouldRejectNonzeroServiceBuffer() throws Exception {
+        mockMvc.perform(
+            post("/api/services")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                    "categoryId": 1,
+                    "name": "No Buffer Validation Test",
+                    "price": 25.00,
+                    "durationMinutes": 30,
+                    "bufferMinutes": 5
+                    }
+                    """)
+        )
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value(
+                "Buffer minutes are no longer supported"
+            ));
+    }
+    @Test
+    void shouldRejectNonzeroBufferWhenUpdatingService() throws Exception {
+        Long serviceId = createTestService("Reject Buffer Update Test");
+
+        mockMvc.perform(
+            patch("/api/services/{id}", serviceId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"price": 99.00, "bufferMinutes": 5}
+                    """)
+        )
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.message").value(
+                "Buffer minutes are no longer supported"
+            ));
+
+        // A rejected update must not persist the other supplied changes.
+        mockMvc.perform(get("/api/services/{id}", serviceId))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.price").value(50.00))
+            .andExpect(jsonPath("$.bufferMinutes").value(0));
+    }
+
     private Long createTestService(String name) throws Exception {
         MvcResult result = mockMvc.perform(
                 post("/api/services")
@@ -167,7 +212,7 @@ class ServiceCatalogIntegrationTest {
                           "description": "Integration test service",
                           "price": 50.00,
                           "durationMinutes": 45,
-                          "bufferMinutes": 5,
+                          "bufferMinutes": 0,
                           "displayOrder": 100
                         }
                         """.formatted(name))

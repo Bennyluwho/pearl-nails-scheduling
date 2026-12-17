@@ -2,6 +2,7 @@ package com.pearlnails.backend.appointment;
 
 import java.sql.SQLException;
 
+import org.springframework.dao.CannotAcquireLockException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -112,7 +113,7 @@ public class AppointmentService {
             salonService.getName(),
             salonService.getPrice(),
             salonService.getDurationMinutes(),
-            salonService.getBufferMinutes()
+            0
         );
 
         try {
@@ -121,11 +122,11 @@ public class AppointmentService {
             
             return AppointmentResponse.from(saved);
 
-        } catch (DataIntegrityViolationException exception) {
+        } catch (DataIntegrityViolationException | CannotAcquireLockException exception) {
 
-            if (isAppointmentOverlap(exception)) {
+            if (isBookingConflict(exception)) {
                 throw new DuplicateResourceException(
-                    "This appointment time is no longer available"
+                    "Booking conflicted with another reservation. Please refresh and try again"
                 );
             }
 
@@ -142,12 +143,15 @@ public class AppointmentService {
         return value.trim();
     }
 
-    private boolean isAppointmentOverlap(Throwable exception) {
+    private boolean isBookingConflict(Throwable exception) {
         Throwable current = exception;
 
         while (current != null) {
             if (current instanceof SQLException sqlException) {
-                 if ("23P01".equals(sqlException.getSQLState())) {
+                // Simultaneous exclusion checks can reject an overlap
+                // directly (23P01) or abort one insert as a deadlock (40P01).
+                if ("23P01".equals(sqlException.getSQLState())
+                    || "40P01".equals(sqlException.getSQLState())) {
                     return true;
                 }
             }

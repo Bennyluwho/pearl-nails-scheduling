@@ -1,5 +1,3 @@
-import ServicesPage from "@/app/services/page";
-
 export type ServiceCategory = {
   id: number;
   name: string;
@@ -18,7 +16,7 @@ export type SalonService = {
   description: string | null;
   price: number;
   durationMinutes: number;
-  bufferMinutes: number;
+  bufferMinutes: number; // Compatibility field; always zero.
   displayOrder: number;
   active: boolean;
   createdAt: string;
@@ -31,7 +29,6 @@ export type UpdateServiceRequest = {
   description?: string;
   price?: number;
   durationMinutes?: number;
-  bufferMinutes?: number;
   displayOrder?: number;
   active?: boolean;
 };
@@ -107,7 +104,6 @@ export type CreateServiceRequest = {
   description?: string;
   price: number;
   durationMinutes: number;
-  bufferMinutes?: number;
   displayOrder?: number;
 };
 

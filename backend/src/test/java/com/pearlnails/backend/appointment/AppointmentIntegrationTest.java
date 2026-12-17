@@ -3,6 +3,7 @@ package com.pearlnails.backend.appointment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -13,6 +14,11 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.temporal.TemporalAdjusters;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
@@ -65,6 +71,14 @@ class AppointmentIntegrationTest {
     private static final ZoneId SALON_ZONE =
         ZoneId.of("America/Los_Angeles");
 
+    private static final AtomicInteger DATE_COUNTER = new AtomicInteger();
+
+    // Each test gets its own Monday so date-wide listings do not depend on
+    // execution order or bookings created by another test.
+    private final LocalDate testDate = LocalDate.now(SALON_ZONE)
+        .with(TemporalAdjusters.next(DayOfWeek.MONDAY))
+        .plusWeeks(2L + DATE_COUNTER.getAndIncrement());
+
     private record TestSetup(
         Long employeeId,
         Long serviceId
@@ -86,7 +100,7 @@ class AppointmentIntegrationTest {
             .andExpect(jsonPath("$.customerName").value("Appointment Test"))
             .andExpect(jsonPath("$.priceAtBooking").value(25.0))
             .andExpect(jsonPath("$.durationMinutes").value(30))
-            .andExpect(jsonPath("$.bufferMinutes").value(5));
+            .andExpect(jsonPath("$.bufferMinutes").value(0));
 
         assertEquals(
             1,
@@ -245,21 +259,43 @@ class AppointmentIntegrationTest {
         );
     }
 
-    // TEST 10: Respect the service buffer.
+    // TEST 10: Allow adjacent appointments while rejecting overlaps.
 
     @Test
-    void shouldRespectBufferTime() throws Exception {
+    void shouldAllowBackToBackAppointments() throws Exception {
         TestSetup setup = createSetup(true);
 
-        // 10:00 to 10:30, reserved until 10:35.
-        book(setup, date(), "10:00", "7145551000", null)
-            .andExpect(status().isCreated());
+        // First appointment: 10:00 to 10:30.
+        MvcResult first = book(
+            setup, date(), "10:00", "7145551000", null
+        )
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.bufferMinutes").value(0))
+            .andReturn();
 
-        book(setup, date(), "10:30", "7145551001", null)
+        // The reserved end must equal the service end.
+        JsonNode response = objectMapper.readTree(
+            first.getResponse().getContentAsString()
+        );
+
+        assertEquals(
+            ZonedDateTime.parse(response.get("startsAt").asText())
+                .plusMinutes(30).toInstant(),
+            ZonedDateTime.parse(response.get("endsAt").asText())
+                .toInstant()
+        );
+
+        assertEquals(
+            response.get("endsAt").asText(),
+            response.get("reservedUntil").asText()
+        );
+
+        // An overlapping appointment is still rejected.
+        book(setup, date(), "10:15", "7145551001", null)
             .andExpect(status().isBadRequest());
 
-        // Starting exactly when the buffer ends is allowed.
-        book(setup, date(), "10:35", "7145551002", null)
+        // Another appointment can start immediately at 10:30.
+        book(setup, date(), "10:30", "7145551002", null)
             .andExpect(status().isCreated());
     }
 
@@ -298,7 +334,7 @@ class AppointmentIntegrationTest {
                 SALON_ZONE
             );
 
-        assertThrows(
+        DataIntegrityViolationException conflict = assertThrows(
             DataIntegrityViolationException.class,
             () -> jdbcTemplate.update("""
                 INSERT INTO appointments (
@@ -322,13 +358,48 @@ class AppointmentIntegrationTest {
                 "7145551003",
                 overlapStart.toOffsetDateTime(),
                 overlapStart.plusMinutes(30).toOffsetDateTime(),
-                overlapStart.plusMinutes(35).toOffsetDateTime(),
+                overlapStart.plusMinutes(30).toOffsetDateTime(),
                 "Test Service",
                 new BigDecimal("25.00"),
                 30,
-                5
+                0
             )
         );
+
+        // Verify the overlap constraint caused the rejection, rather than
+        // another constraint accidentally making this test pass.
+        assertTrue(conflict.getMostSpecificCause().getMessage()
+            .contains("appointments_no_employee_overlap"));
+    }
+
+    @Test
+    void shouldPreventConcurrentOverlappingBookings() throws Exception {
+        TestSetup setup = createSetup(true);
+        CountDownLatch start = new CountDownLatch(1);
+
+        Callable<Integer> attempt = () -> {
+            assertTrue(start.await(10, TimeUnit.SECONDS));
+            return book(setup, date(), "10:00", "7145551000", null)
+                .andReturn().getResponse().getStatus();
+        };
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(attempt);
+            var second = executor.submit(attempt);
+            start.countDown();
+
+            List<Integer> statuses = List.of(
+                first.get(20, TimeUnit.SECONDS),
+                second.get(20, TimeUnit.SECONDS)
+            );
+            assertEquals(1L, statuses.stream().filter(status -> status == 201).count());
+            // Validation rejects a known overlap with 400; the database
+            // race guard returns 409 when both requests validated first.
+            assertTrue(statuses.contains(400) || statuses.contains(409));
+        }
+
+        assertEquals(1, appointmentRepository
+            .findAllByEmployee_IdOrderByStartsAtDesc(setup.employeeId()).size());
     }
 
     // TEST 13: List valid start times for a Monday shift.
@@ -341,8 +412,9 @@ class AppointmentIntegrationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$[*].startTime", hasItem("09:00")))
             .andExpect(jsonPath("$[*].startTime", hasItem("16:15")))
+            .andExpect(jsonPath("$[*].startTime", hasItem("16:30")))
             .andExpect(jsonPath("$[*].startTime",
-                not(hasItem("16:30"))));
+                not(hasItem("16:45"))));
     }
 
     // TEST 14: Exclude times overlapping existing appointments.
@@ -357,13 +429,11 @@ class AppointmentIntegrationTest {
         availability(setup, date())
             .andExpect(status().isOk())
             .andExpect(jsonPath("$[*].startTime",
-                not(hasItem("09:30"))))
-            .andExpect(jsonPath("$[*].startTime",
                 not(hasItem("10:00"))))
             .andExpect(jsonPath("$[*].startTime",
-                not(hasItem("10:30"))))
+                not(hasItem("10:15"))))
             .andExpect(jsonPath("$[*].startTime",
-                hasItem("10:45")));
+                hasItem("10:30")));
     }
 
     // TEST 15: Exclude times overlapping employee time off.
@@ -389,7 +459,9 @@ class AppointmentIntegrationTest {
         availability(setup, date())
             .andExpect(status().isOk())
             .andExpect(jsonPath("$[*].startTime",
-                not(hasItem("10:30"))))
+                hasItem("10:30")))
+            .andExpect(jsonPath("$[*].startTime",
+                not(hasItem("10:45"))))
             .andExpect(jsonPath("$[*].startTime",
                 not(hasItem("11:00"))))
             .andExpect(jsonPath("$[*].startTime",
@@ -594,6 +666,14 @@ void shouldMarkAppointmentCompleted() throws Exception {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("COMPLETED"));
 
+    availability(setup, date())
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[*].startTime",
+            not(hasItem("10:00"))));
+
+    book(setup, date(), "10:15", "7145551001", null)
+        .andExpect(status().isBadRequest());
+
     // Completed appointments cannot be cancelled afterward.
     updateStatus(appointmentId, "CANCELLED")
         .andExpect(status().isBadRequest());
@@ -638,6 +718,14 @@ void shouldMarkNoShow() throws Exception {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.status").value("NO_SHOW"));
 
+    availability(setup, date())
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$[*].startTime",
+            not(hasItem("10:00"))));
+
+    book(setup, date(), "10:15", "7145551001", null)
+        .andExpect(status().isBadRequest());
+
     updateStatus(appointmentId, "CONFIRMED")
         .andExpect(status().isBadRequest());
 }
@@ -646,10 +734,7 @@ void shouldMarkNoShow() throws Exception {
     // TEST HELPERS
 
     private LocalDate date() {
-        // Use a future Monday to avoid tests expiring.
-        return LocalDate.now(SALON_ZONE)
-            .with(TemporalAdjusters.next(DayOfWeek.MONDAY))
-            .plusWeeks(2);
+        return testDate;
     }
     
     private ResultActions availability(
@@ -713,8 +798,7 @@ void shouldMarkNoShow() throws Exception {
                 .andReturn()
         );
 
-        // Create service with a 30-minute duration
-        // and a 5-minute buffer.
+        // Create a 30-minute service without a buffer.
         Long serviceId = id(
             mockMvc.perform(
                 post("/api/services")
@@ -724,8 +808,7 @@ void shouldMarkNoShow() throws Exception {
                           "categoryId": %d,
                           "name": "Booking Service %d",
                           "price": 25.00,
-                          "durationMinutes": 30,
-                          "bufferMinutes": 5
+                          "durationMinutes": 30
                         }
                         """.formatted(categoryId, number))
             )

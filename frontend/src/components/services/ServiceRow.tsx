@@ -96,8 +96,6 @@ export default function ServiceRow({
 
           <p className="mt-2 text-sm text-neutral-500">
             {service.durationMinutes} min
-            {service.bufferMinutes > 0 &&
-              ` + ${service.bufferMinutes} min buffer`}
           </p>
         </div>
 

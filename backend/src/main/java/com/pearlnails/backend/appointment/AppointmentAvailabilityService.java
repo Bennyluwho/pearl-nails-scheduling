@@ -137,11 +137,10 @@ public class AppointmentAvailabilityService {
         }
 
         int durationMinutes = salonService.getDurationMinutes();
-        int bufferMinutes = salonService.getBufferMinutes();
 
-        if (durationMinutes <= 0 || bufferMinutes < 0) {
+        if (durationMinutes <= 0) {
             throw new InvalidOperationException(
-                "Service duration or buffer is invalid"
+                "Service duration is invalid"
             );
         }
 
@@ -176,8 +175,7 @@ public class AppointmentAvailabilityService {
         ZonedDateTime endsAt =
             startsAt.plusMinutes(durationMinutes);
 
-        ZonedDateTime reservedUntil =
-            endsAt.plusMinutes(bufferMinutes);
+        ZonedDateTime reservedUntil = endsAt;
 
         // The existing business-hours model is
         // limited to same-day opening and closing.

@@ -46,10 +46,6 @@ export default function EditServiceForm({
     String(service.durationMinutes),
   );
 
-  const [bufferMinutes, setBufferMinutes] = useState(
-    String(service.bufferMinutes),
-  );
-
   const [displayOrder, setDisplayOrder] = useState(
     String(service.displayOrder),
   );
@@ -79,7 +75,6 @@ export default function EditServiceForm({
             : description,
         price: Number(price),
         durationMinutes: Number(durationMinutes),
-        bufferMinutes: Number(bufferMinutes),
         displayOrder: Number(displayOrder),
       });
 
@@ -180,23 +175,6 @@ export default function EditServiceForm({
             value={durationMinutes}
             onChange={(event) =>
               setDurationMinutes(event.target.value)
-            }
-            required
-            className="rounded-lg border border-neutral-300 bg-white p-2"
-          />
-        </label>
-
-        <label className="grid gap-2">
-          <span className="text-sm font-medium">
-            Buffer
-          </span>
-
-          <input
-            type="number"
-            min="0"
-            value={bufferMinutes}
-            onChange={(event) =>
-              setBufferMinutes(event.target.value)
             }
             required
             className="rounded-lg border border-neutral-300 bg-white p-2"
